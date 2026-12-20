@@ -1,0 +1,21 @@
+name: Daily Auto Affiliate
+
+on:
+  schedule:
+    - cron: '0 21 * * *'
+  workflow_dispatch:
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install discord.py google-generativeai
+      - env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BOT1_TOKEN: ${{ secrets.BOT1_TOKEN }}
+          BOT2_TOKEN: ${{ secrets.BOT2_TOKEN }}
+        run: python bot.py
