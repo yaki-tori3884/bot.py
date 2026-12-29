@@ -82,7 +82,6 @@ async def generate_and_post_article(guild, genre_key, channel_keyword, topic, us
     bl_channel = find_channel(guild, "既出商品_ブラックリスト")
 
     if not target_channel:
-        print(f"⚠️ チャンネルが見つかりません: {channel_keyword}")
         return
 
     used_products.add(topic)
@@ -160,11 +159,10 @@ async def generate_and_post_article(guild, genre_key, channel_keyword, topic, us
     await target_channel.send(f"🌅 **【自動納品完了】本日の「{topic}」記事です（しゃけ式・noteコピペ用）**")
     await send_long_message(target_channel, article)
 
-async def execute_once():
-    await bot1.wait_until_ready()
-    await asyncio.sleep(3)
-
-    active_bot = bot2 if (bot2.is_ready() and len(bot2.guilds) > 0) else bot1
+@bot1.event
+async def on_ready():
+    print(f'✅ 1号機起動完了: {bot1.user.name}')
+    await asyncio.sleep(5)
 
     for guild in bot1.guilds:
         trend_channel = find_channel(guild, "grok_xトレンド検知") or find_channel(guild, "トレンド") or guild.text_channels[0]
@@ -186,7 +184,7 @@ async def execute_once():
         exclude_str = "、".join(exclude_list) if exclude_list else "なし"
 
         writer_ch = trend_channel
-        if active_bot == bot2:
+        if bot2.is_ready():
             b2_guild = discord.utils.get(bot2.guilds, id=guild.id)
             if b2_guild:
                 writer_ch = find_channel(b2_guild, "grok_xトレンド検知") or find_channel(b2_guild, "トレンド") or trend_channel
@@ -230,12 +228,17 @@ async def execute_once():
     if not bot2.is_closed():
         await bot2.close()
 
+async def safe_start_bot2():
+    if not BOT2_TOKEN:
+        return
+    try:
+        await bot2.start(BOT2_TOKEN)
+    except Exception as e:
+        print(f"⚠️ 2号機スキップ（1号機のみで続行します）: {e}")
+
 async def main():
-    asyncio.create_task(execute_once())
-    tasks_list = [bot1.start(BOT1_TOKEN)]
-    if BOT2_TOKEN:
-        tasks_list.append(bot2.start(BOT2_TOKEN))
-    await asyncio.gather(*tasks_list)
+    asyncio.create_task(safe_start_bot2())
+    await bot1.start(BOT1_TOKEN)
 
 if __name__ == "__main__":
     asyncio.run(main())
