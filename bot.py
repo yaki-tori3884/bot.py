@@ -45,9 +45,9 @@ def generate_text(prompt):
 
 def build_rakuten_link_block(topic):
     encoded_topic = urllib.parse.quote(topic)
-    search_url = f"https://rakuten.co.jp{encoded_topic}/"
+    search_url = "https://" + "search.rakuten.co.jp/search/mall/" + encoded_topic + "/"
     encoded_search_url = urllib.parse.quote(search_url, safe='')
-    rakuten_aff_url = f"https://rakuten.co.jp{RAKUTEN_ID}/?pc={encoded_search_url}&m={encoded_search_url}"
+    rakuten_aff_url = "https://" + "hb.afl.rakuten.co.jp/hgc/" + RAKUTEN_ID + "/?pc=" + encoded_search_url + "&m=" + encoded_search_url
     return f"\n▼ **楽天市場で最安値・ポイント還元をチェックする**\n[楽天市場で「{topic}」の在庫・価格を見る]({rakuten_aff_url})\n"
 
 async def send_long_message(channel, text):
