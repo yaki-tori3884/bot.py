@@ -12,6 +12,12 @@ RAKUTEN_ID = "587d75b3.7c8c448f.587d75b4.8cbf0309"
 
 genai.configure(api_key=GEMINI_API_KEY)
 
+def find_channel(guild, keyword):
+    for ch in guild.text_channels:
+        if keyword in ch.name:
+            return ch
+    return None
+
 def get_valid_models():
     valid = []
     try:
@@ -25,15 +31,17 @@ def get_valid_models():
     return valid if valid else ['gemini-2.5-flash', 'gemini-1.5-flash']
 
 def generate_text(prompt):
+    last_err = ""
     for model_name in get_valid_models():
         try:
             model = genai.GenerativeModel(model_name)
             res = model.generate_content(prompt, request_options={"timeout": 180})
             if res and res.text:
                 return res.text
-        except Exception:
+        except Exception as e:
+            last_err = str(e)
             continue
-    return "❌ 生成に失敗しました。"
+    return f"❌ AI生成エラー: {last_err}"
 
 def build_rakuten_link_block(topic):
     encoded_topic = urllib.parse.quote(topic)
@@ -65,18 +73,23 @@ intents2 = discord.Intents.default()
 intents2.message_content = True
 bot2 = commands.Bot(command_prefix="$", intents=intents2)
 
-async def generate_and_post_article(guild, genre_key, channel_name, topic, used_products):
+async def generate_and_post_article(guild, genre_key, channel_keyword, topic, used_products):
     if topic in used_products:
         return
 
-    target_channel = discord.utils.get(guild.text_channels, name=channel_name)
-    log_channel = discord.utils.get(guild.text_channels, name="商品決定_ログ")
+    target_channel = find_channel(guild, channel_keyword)
+    log_channel = find_channel(guild, "商品決定_ログ")
+    bl_channel = find_channel(guild, "既出商品_ブラックリスト")
+
     if not target_channel:
+        print(f"⚠️ チャンネルが見つかりません: {channel_keyword}")
         return
 
     used_products.add(topic)
     if log_channel:
-        await log_channel.send(f"【決定商品】 {topic}\n・自動配信先: #{channel_name}")
+        await log_channel.send(f"【決定商品】 {topic}\n・自動配信先: #{target_channel.name}")
+    if bl_channel:
+        await bl_channel.send(f"【ブラックリスト登録】 {topic}")
 
     link_text = build_rakuten_link_block(topic)
 
@@ -149,25 +162,36 @@ async def generate_and_post_article(guild, genre_key, channel_name, topic, used_
 
 async def execute_once():
     await bot1.wait_until_ready()
-    await bot2.wait_until_ready()
     await asyncio.sleep(3)
 
-    for guild in bot2.guilds:
-        trend_channel = discord.utils.get(guild.text_channels, name="grok_xトレンド検知")
-        log_channel = discord.utils.get(guild.text_channels, name="商品決定_ログ")
-        if not trend_channel:
-            continue
+    active_bot = bot2 if (bot2.is_ready() and len(bot2.guilds) > 0) else bot1
+
+    for guild in bot1.guilds:
+        trend_channel = find_channel(guild, "grok_xトレンド検知") or find_channel(guild, "トレンド") or guild.text_channels[0]
+        log_channel = find_channel(guild, "商品決定_ログ")
+        bl_channel = find_channel(guild, "既出商品_ブラックリスト")
 
         used_products = set()
-        if log_channel:
-            async for msg in log_channel.history(limit=200):
-                if "【決定商品】" in msg.content:
-                    prod = msg.content.split("【決定商品】")[-1].splitlines()[0].strip()
-                    used_products.add(prod)
+        for ch in [log_channel, bl_channel]:
+            if ch:
+                async for msg in ch.history(limit=200):
+                    for line in msg.content.splitlines():
+                        for prefix in ["【決定商品】", "【ブラックリスト登録】"]:
+                            if prefix in line:
+                                prod = line.split(prefix)[-1].strip()
+                                if prod:
+                                    used_products.add(prod)
 
         exclude_list = list(used_products)[-30:]
         exclude_str = "、".join(exclude_list) if exclude_list else "なし"
-        await trend_channel.send("🤖 **【全自動パイプライン起動】** 2号機がトレンドを検索し、そのまま1号機がしゃけ式で3部屋へ記事を自動納品します...")
+
+        writer_ch = trend_channel
+        if active_bot == bot2:
+            b2_guild = discord.utils.get(bot2.guilds, id=guild.id)
+            if b2_guild:
+                writer_ch = find_channel(b2_guild, "grok_xトレンド検知") or find_channel(b2_guild, "トレンド") or trend_channel
+
+        await writer_ch.send("🤖 **【全自動パイプライン起動】** トレンドを検索し、そのまましゃけ式で3部屋へ記事を自動納品します...")
 
         prompt = f"""
 現在SNS（X）や楽天市場で話題になっている「ガジェット」「美容・コスメ」「サブスク・便利サービス」の3ジャンルから、アフィリエイト成約率が高いおすすめ商品を【各ジャンル1つずつ（合計3つ）】ピックアップしてください。
@@ -184,7 +208,7 @@ async def execute_once():
 ・バズっている理由とSNSのリアルな口コミ要約（2行以内）
 """
         trend_result = generate_text(prompt)
-        await send_long_message(trend_channel, trend_result)
+        await send_long_message(writer_ch, trend_result)
 
         mapping = {
             "【ガジェット】": ("ガジェット", "ガジェット_記事下書き"),
@@ -194,22 +218,24 @@ async def execute_once():
 
         for line in trend_result.splitlines():
             clean_line = line.replace("**", "").strip()
-            for tag, (genre_key, ch_name) in mapping.items():
+            for tag, (genre_key, ch_keyword) in mapping.items():
                 if tag in clean_line:
                     topic = clean_line.split(tag)[-1].strip()
                     if topic:
-                        await generate_and_post_article(guild, genre_key, ch_name, topic, used_products)
+                        await generate_and_post_article(guild, genre_key, ch_keyword, topic, used_products)
                         await asyncio.sleep(5)
 
+    await asyncio.sleep(3)
     await bot1.close()
-    await bot2.close()
+    if not bot2.is_closed():
+        await bot2.close()
 
 async def main():
     asyncio.create_task(execute_once())
-    await asyncio.gather(
-        bot1.start(BOT1_TOKEN),
-        bot2.start(BOT2_TOKEN)
-    )
+    tasks_list = [bot1.start(BOT1_TOKEN)]
+    if BOT2_TOKEN:
+        tasks_list.append(bot2.start(BOT2_TOKEN))
+    await asyncio.gather(*tasks_list)
 
 if __name__ == "__main__":
     asyncio.run(main())
